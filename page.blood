@@ -64,7 +64,7 @@ const nodes = data.nodes.map(([up, name, size, newest, flags]) => ({ up, name, s
 nodes.forEach((n, i) => { n.up = i ? nodes[n.up] : null; if (n.up) n.up.kids.push(n) })
 for (const n of nodes) {
   n.kids.sort((a, b) => b.size - a.size)
-  n.path = !n.up ? n.name : (n.up.path === '/' ? '' : n.up.path) + '/' + n.name
+  n.path = !n.up ? n.name : n.up.path + (n.up.path.endsWith('/') ? '' : '/') + n.name
 }
 const root = nodes[0], byPath = new Map(nodes.map(n => [n.path, n]))
 const picked = new Set()
@@ -227,12 +227,12 @@ function show() {
   draw()
   const trail = []
   for (let n = here; n; n = n.up) trail.unshift(n)
-  $('#trail').replaceChildren(...trail.flatMap((n, i) => [i ? el('i', '›') : '', el('button', n.up ? n.name : n.name === '/' ? 'Disk' : n.name, { onclick: () => go(n) })]), el('i', size(here.size) + (here.up ? '' : ' of files')))
+  $('#trail').replaceChildren(...trail.flatMap((n, i) => [i ? el('i', '›') : '', el('button', n.up ? n.name : n.name.endsWith('/') ? 'Disk' : n.name, { onclick: () => go(n) })]), el('i', size(here.size) + (here.up ? '' : ' of files')))
 
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-pressed', b.dataset.tab === tab)
   const list = LISTS[tab]().sort((a, b) => b.size - a.size)
   $('#sum').textContent = list.length ? `${size(list.reduce((s, n) => s + n.size, 0))} in ${plural(list.length, 'place')}` : 'Nothing here'
-  const from = here.path === '/' ? 1 : here.path.length + 1
+  const from = here.path.length + (here.path.endsWith('/') ? 0 : 1)
   $('ul').replaceChildren(...list.slice(0, 200).map(n => {
     const li = el('li'), parts = n.path.slice(from).split('/'), near = parts.splice(-2).join('/'), above = parts.join('/')
     const name = el('button', null, { title: n.path, onclick: () => go(opens(n) ? n : n.up) })
@@ -253,7 +253,7 @@ $('#take button').onclick = async e => {
   e.target.textContent = 'Copied'
 }
 
-if (data.disk.length) $('#disk').append(el('b', size(data.disk[2])), ' free of ' + size(data.disk[0]))
+if (data.disk.length) $('#disk').append(el('b', size(data.disk[1])), ' free of ' + size(data.disk[0]))
 const key = (color, text, border) => { const s = el('span'), i = el('i'); i.style.background = color; if (border) i.style.border = '1.5px solid #fff'; s.append(i, text); return s }
 $('#legend').append(...AGES.map(a => key(a[2], a[1])), key(SYSTEM, 'System'), key('transparent', 'Can be built or downloaded again', true), el('span', 'Compressed or shared files free less than they show.'))
 here = byPath.get(decodeURIComponent(location.hash.slice(1))) ?? root

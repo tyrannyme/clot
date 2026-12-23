@@ -33,8 +33,9 @@ test "names with quotes, line breaks, tags or broken text are all counted" {
         let t = std.test.TempDir.with_prefix("clot")?
         defer std.test.TempDir.close(move t)?
         let top = std.path.OsPath.from_str(t.path())
-        // The last one ends in a byte that isn't valid text.
-        let names: Vec<Vec<u8>> = [std.bytes.of_str("a\"b'c"), std.bytes.of_str("line\nbreak"), std.bytes.of_str("<b>"), [98u8, 255u8]]
+        // The last one ends in a byte that isn't valid text, which a Mac's disk refuses.
+        let last: Vec<u8> = if std.os.target() is .MacOs { [98u8] } else { [98u8, 255u8] }
+        let names: Vec<Vec<u8>> = [std.bytes.of_str("a\"b'c"), std.bytes.of_str("line\nbreak"), std.bytes.of_str("<b>"), last]
         for n in names {
             let folder = top.join(n)
             std.sys.Fs.create_dir_mode_os(folder, 448)?
@@ -42,7 +43,7 @@ test "names with quotes, line breaks, tags or broken text are all counted" {
         }
         let s = clot.scan.scan(t.path(), Set.new())
         assert s.files == 4 && s.closed == 0 && s.nodes.len() == 5
-        let d = clot.data_of(s, "[]", 9)
+        let d = clot.data_of(s, [], 9)
         let _ = std.json.decode<std.json.Value>(d)?
     }
 }
@@ -74,8 +75,20 @@ test "the page's data leaves out small things and can't end the page early" {
         clot.scan.Node { name: "</script>", parent: 0, size: big, cache: true },
         clot.scan.Node { name: "x.bin", parent: 2, size: big, file: true, system: true },
     ] }
-    let d = clot.data_of(s, "[]", 9)
+    let d = clot.data_of(s, [], 9)
     assert !d.contains("tiny") && !d.contains("</script>")
     assert d.contains("[0,\"\\u003c/script>\",5000000,0,2]")
     assert d.contains("[1,\"x.bin\",5000000,0,5]")
+}
+
+test "the parts of a Mac's disk count as one disk" {
+    let mounts = clot.system.from_mac("/dev/disk3s1s1 on / (apfs, sealed)\ndevfs on /dev (devfs)\n/dev/disk3s5 on /System/Volumes/Data (apfs)\nmap auto_home on /System/Volumes/Data/home (autofs)\n/dev/disk6s2 on /Volumes/My (old) disk (exfat, local)\n")
+    let skip = clot.elsewhere(mounts, "/Users/me")
+    assert skip.contains("/dev") && skip.contains("/System/Volumes/Data/home") && skip.contains("/Volumes/My (old) disk")
+    assert !skip.contains("/") && !skip.contains("/System/Volumes/Data")
+}
+
+test "the disk's size and free space are read from df" {
+    assert clot.system.from_df("Filesystem 1024-blocks Used Available Capacity Mounted on\nmy disk 100 60 40 60% /mnt/50% off\n")? == [102400u64, 40960u64]
+    assert clot.system.from_df("")?.len() == 0
 }

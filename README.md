@@ -17,7 +17,7 @@ Draws a map of what fills your disk.
 - a bigger box takes more space;
 - a brighter red has gone longer without a change;
 - a white outline means it can probably be built or downloaded again;
-- grey belongs to the system.
+- grey belongs to the system (not on Windows, where it can't tell).
 
 Click a folder to go in, and press Escape to go back out. Tick things to copy their paths. `clot` never deletes anything: what to do with those paths is up to you.
 
@@ -25,7 +25,7 @@ It is free, it runs on your machine, and it never uses the network.
 
 ## Install
 
-For Linux on x86-64, with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later):
+**Linux** on x86-64, with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later):
 
 ```sh
 curl -fsSLO https://github.com/tyrannyme/clot/releases/latest/download/clot-linux-x86_64.tar.gz
@@ -33,7 +33,34 @@ tar -xzf clot-linux-x86_64.tar.gz
 install -Dm755 clot-linux-x86_64/clot ~/.local/bin/clot
 ```
 
-Each [release](https://github.com/tyrannyme/clot/releases) also has a `checksums.txt`. It uses `df` for the free space and `xdg-open` to open the page. It has only been used on Linux, on btrfs.
+**Mac** with Apple silicon (not Intel), on macOS 15 or newer:
+
+```sh
+curl -fsSLO https://github.com/tyrannyme/clot/releases/latest/download/clot-macos-arm64.tar.gz
+tar -xzf clot-macos-arm64.tar.gz
+mkdir -p ~/.local/bin && cp clot-macos-arm64/clot ~/.local/bin/
+```
+
+If your terminal then can't find `clot`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new one.
+
+**Windows** 10 or 11, 64-bit, in PowerShell:
+
+```powershell
+curl.exe -fsSLO https://github.com/tyrannyme/clot/releases/latest/download/clot-windows-x86_64.zip
+Expand-Archive clot-windows-x86_64.zip .
+Copy-Item clot-windows-x86_64\clot.exe $env:LOCALAPPDATA\Microsoft\WindowsApps
+```
+
+The last line uses a folder where Windows already looks for programs. Any other folder on your `PATH` works too.
+
+`clot` isn't signed, so your system can't tell who made it. The commands above normally run without a warning. If you download it with a browser instead, macOS and Windows may block it. To allow it, run one of these on the unpacked program:
+
+- Mac: `xattr -d com.apple.quarantine clot`
+- Windows: `Unblock-File clot.exe`
+
+Windows' Smart App Control, if you have it on, can block unsigned programs either way. Each [release](https://github.com/tyrannyme/clot/releases) has a `checksums.txt` to check your download against.
+
+On a Mac and on Windows it is new, and has only mapped test folders and fresh disks.
 
 ## Use
 
@@ -43,15 +70,16 @@ Each [release](https://github.com/tyrannyme/clot/releases) also has a `checksums
 | `clot ~/Videos` | maps one folder |
 | `clot --no-open` | writes the page without opening it |
 
-The page is `~/.cache/clot/map.html`, and each scan replaces it. It lists the names of your files, so think before you share it.
+The page is `.cache/clot/map.html` in your home folder, and each scan replaces it. It lists the names of your files, so think before you share it.
 
-It scans on all your cores. On one machine, 8.3 million files took between 5 and 27 seconds, depending on how much was already cached.
+It scans on all your cores. On one machine, 8.3 million files took between 5 and 27 seconds, depending on how much was already cached. Windows is slower, because it has to open each file to learn its size.
 
 ## What it counts
 
 - **Space on the disk**, not the length of the files. On a test folder the total was exactly what `du` says.
-- **One disk.** It stays on the disk it starts on, and counts a file with several hard links once.
-- **What you can read.** It leaves out folders only root can read, and says how many. To count those too, run `sudo ~/.local/bin/clot --no-open`. That page goes in root's home folder, and only root can open it.
+- **One disk.** It stays on the disk it starts on, and counts a file with several hard links once. On Windows, `clot` alone maps the disk Windows is on; `clot D:/` maps another.
+- **What you can read.** It leaves out folders only root can read, and says how many. To count those too, run `sudo ~/.local/bin/clot --no-open`. That page goes in root's home folder, and only root can open it. On Windows, run it from a terminal opened as administrator.
+- **On a Mac,** your terminal also needs Full Disk Access, in System Settings under Privacy & Security, to count things like Mail and Photos. It works without, and may ask about some folders.
 
 Deleting something can free less than the map shows, if it is compressed or shares its space with a copy.
 
@@ -67,6 +95,8 @@ cd clot
 blood test
 blood build --release -o clot
 ```
+
+That works on Linux and Macs. Blood 0.0.20 has no Windows version to download, so `clot.exe` starts on Linux and is finished on Windows: see [CONTRIBUTING.md](CONTRIBUTING.md#windows).
 
 ## Contributing and security
 

@@ -37,7 +37,7 @@ struct Listing {
 
 /// What tells one file or folder from every other: its disk, and its number there.
 @derive(Copy, Eq, Hash)
-struct Id { disk: i64, number: i64 }
+struct Id { disk: u64, number: u64, rest: u64 }
 
 /// A name as the disk has it, which needn't be valid text, and as the page shows it.
 struct Name { raw: Vec<u8>, text: str }
@@ -117,8 +117,8 @@ fn look(path: std.path.OsPath) -> Listing needs { std.os.Libc } {
     let known = std.os.lstat_bytes_code(path.view_of(), mut st) == 0
     let l = Listing { folders: [], big: [], shared: [], id: id_of(st), size: 0, newest: 0, files: 0, cache: false, system: false, closed: false }
     if known {
-        l.system = owner(st) == 0
-        l.newest = st.words[13]
+        l.system = is_system(st)
+        l.newest = std.sys.stat_ctime(st).sec
         l.size = taken(st) // the list of names takes space too on some disks
     }
     let listing = try { list(path)? } catch {
@@ -142,10 +142,10 @@ fn look(path: std.path.OsPath) -> Listing needs { std.os.Libc } {
         l.files += 1
         if name.text == "CACHEDIR.TAG" || name.text == ".rustc_info.json" { l.cache = true }
         let size = taken(st)
-        let newest = st.words[13]
-        if st.words[2] > 1 || size >= BIG {
-            let f = File { name: name.text.clone(), id: id_of(st), size, newest, system: owner(st) == 0 }
-            if st.words[2] > 1 { l.shared.push(f) } else { l.big.push(f) }
+        let newest = std.sys.stat_ctime(st).sec
+        if std.sys.stat_nlink(st) > 1 || size >= BIG {
+            let f = File { name: name.text.clone(), id: id_of(st), size, newest, system: is_system(st) }
+            if std.sys.stat_nlink(st) > 1 { l.shared.push(f) } else { l.big.push(f) }
         } else {
             l.size += size
             l.newest = std.num.max(l.newest, newest)
@@ -162,9 +162,13 @@ fn list(path: std.path.OsPath) -> std.os.DirListing needs { std.os.Libc } fails 
     std.os.list_dir_lossless("/proc/self/fd/${folder.raw_fd()}")?
 }
 
-fn id_of(st: std.sys.CStat) -> Id { Id { disk: st.words[0], number: st.words[1] } }
+fn id_of(st: std.sys.CStat) -> Id {
+    let of = std.sys.stat_meta(st)
+    Id { disk: of.dev, number: of.inode, rest: of.inode_hi }
+}
 
 /// What it takes on the disk, not how long it says it is.
-fn taken(st: std.sys.CStat) -> u64 { st.words[8].to_u64() * 512 }
+fn taken(st: std.sys.CStat) -> u64 { std.sys.stat_blocks(st).to_u64() * 512 }
 
-fn owner(st: std.sys.CStat) -> i64 { st.words[3] / 4294967296 }
+/// Whether it belongs to root. Windows has no such owner to ask for.
+fn is_system(st: std.sys.CStat) -> bool { !(std.os.target() is .Windows) && std.sys.stat_uid(st) == 0 }
