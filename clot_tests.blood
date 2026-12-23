@@ -1,0 +1,81 @@
+/// Tests for scanning a folder, adding it up, and telling disks apart.
+namespace clot_tests
+
+const MOUNTS: str = "/dev/a / btrfs rw 0 0
+proc /proc proc rw 0 0
+/dev/a /home btrfs rw 0 0
+/dev/b /mnt/b btrfs rw 0 0
+"
+
+test "other disks are skipped and parts of the same one are not" {
+    let skip = clot.elsewhere(MOUNTS, "/")
+    assert skip.contains("/proc") && skip.contains("/mnt/b")
+    assert !skip.contains("/home") && !skip.contains("/")
+}
+
+test "a folder on another disk is scanned on its own disk" {
+    let skip = clot.elsewhere(MOUNTS, "/mnt/b/games")
+    assert !skip.contains("/mnt/b") && skip.contains("/home")
+}
+
+test "a mount with odd characters in its name is still skipped" {
+    let skip = clot.elsewhere("/dev/a / ext4 rw 0 0\n/dev/b /mnt/my\\040disk\\012\\134\\043 ext4 rw 0 0\n", "/")
+    assert skip.contains("/mnt/my disk\n\\#")
+}
+
+test "a mount that covers another in the same place decides" {
+    let skip = clot.elsewhere("systemd-1 /home autofs rw 0 0\n/dev/a / ext4 rw 0 0\n/dev/a /home ext4 rw 0 0\n", "/")
+    assert !skip.contains("/home")
+}
+
+test "names with quotes, line breaks, tags or broken text are all counted" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot")?
+        defer std.test.TempDir.close(move t)?
+        let top = std.path.OsPath.from_str(t.path())
+        // The last one ends in a byte that isn't valid text.
+        let names: Vec<Vec<u8>> = [std.bytes.of_str("a\"b'c"), std.bytes.of_str("line\nbreak"), std.bytes.of_str("<b>"), [98u8, 255u8]]
+        for n in names {
+            let folder = top.join(n)
+            std.sys.Fs.create_dir_mode_os(folder, 448)?
+            std.sys.Fs.write_os(folder.join(n), std.bytes.of_str("x"))?
+        }
+        let s = clot.scan.scan(t.path(), Set.new())
+        assert s.files == 4 && s.closed == 0 && s.nodes.len() == 5
+        let d = clot.data_of(s, "[]", 9)
+        let _ = std.json.decode<std.json.Value>(d)?
+    }
+}
+
+test "a folder that can't be read is counted as left out" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let s = clot.scan.scan("/nowhere/at/all", Set.new())
+        assert s.files == 0 && s.closed == 1
+    }
+}
+
+test "sizes and ages add up through every folder" {
+    let nodes: Vec<clot.scan.Node> = [
+        clot.scan.Node { name: "/", parent: 0, size: 1, newest: 5 },
+        clot.scan.Node { name: "a", parent: 0, size: 10, newest: 7 },
+        clot.scan.Node { name: "b", parent: 1, size: 100, newest: 9 },
+        clot.scan.Node { name: "c", parent: 0, size: 1000, newest: 2 },
+    ]
+    clot.scan.add_up(mut nodes)
+    assert nodes[0].size == 1111 && nodes[0].newest == 9
+    assert nodes[1].size == 110 && nodes[3].size == 1000
+}
+
+test "the page's data leaves out small things and can't end the page early" {
+    let big: u64 = 5000000
+    let s = clot.scan.Scan { files: 3, closed: 0, nodes: [
+        clot.scan.Node { name: "/", parent: 0, size: big * 2 },
+        clot.scan.Node { name: "tiny", parent: 0, size: 5 },
+        clot.scan.Node { name: "</script>", parent: 0, size: big, cache: true },
+        clot.scan.Node { name: "x.bin", parent: 2, size: big, file: true, system: true },
+    ] }
+    let d = clot.data_of(s, "[]", 9)
+    assert !d.contains("tiny") && !d.contains("</script>")
+    assert d.contains("[0,\"\\u003c/script>\",5000000,0,2]")
+    assert d.contains("[1,\"x.bin\",5000000,0,5]")
+}

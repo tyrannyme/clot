@@ -1,0 +1,6 @@
+Package {
+    name: "clot"
+    version: "0.1.0"
+    entry: "clot.main"
+    ffi: Ffi {}
+}

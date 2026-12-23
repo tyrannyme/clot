@@ -1,0 +1,263 @@
+/// The page the map is shown on. The scan goes in place of `DATA`.
+namespace clot.page
+
+pub const PAGE: str = r##"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>clot</title>
+<style>
+:root { color-scheme: dark; --page: #110c0d; --panel: #1b1416; --line: #35282b; --ink: #f7f2f3; --soft: #b3a4a7; --red: #f22f45 }
+* { box-sizing: border-box }
+body { margin: 0; height: 100vh; display: grid; grid: auto 1fr / 1fr 380px; background: var(--page); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; overflow: hidden }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 24px; padding: 12px 16px }
+#trail { flex: 1; min-width: 0; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#trail button:hover { color: var(--red) }
+#trail i { font-style: normal; color: var(--soft); margin: 0 6px }
+#disk { color: var(--soft); white-space: nowrap }
+#disk b { color: var(--ink) }
+main { position: relative; margin: 0 0 0 16px; min-width: 0; min-height: 0 }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer }
+#over { position: absolute; border: 2px solid #fff; pointer-events: none; display: none }
+#tip { position: fixed; z-index: 2; max-width: 420px; padding: 8px 12px; background: #000; border: 1px solid var(--line); border-radius: 6px; pointer-events: none; display: none; overflow-wrap: anywhere }
+#tip b { display: block; font-size: 18px }
+#tip span { display: block; color: var(--soft) }
+aside { display: flex; flex-direction: column; min-height: 0; margin: 0 16px; background: var(--panel); border-radius: 8px }
+nav { display: flex; padding: 4px 12px 0; gap: 16px; border-bottom: 1px solid var(--line) }
+nav button { padding: 8px 0; color: var(--soft); border-bottom: 2px solid transparent; margin-bottom: -1px }
+nav button[aria-pressed=true] { color: var(--ink); border-color: var(--red) }
+#sum { padding: 10px 12px 2px; color: var(--soft) }
+ul { flex: 1; overflow: auto; margin: 0; padding: 4px 0; list-style: none }
+li { display: flex; align-items: center; gap: 10px; padding: 0 12px }
+li:hover { background: #ffffff0d }
+li input { width: 16px; height: 16px; margin: 0; accent-color: var(--red); flex: none }
+li button { flex: 1; min-width: 0; padding: 6px 0; text-align: left }
+li button span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+li button span + span { color: var(--soft); font-size: 12px }
+li b { font-variant-numeric: tabular-nums; white-space: nowrap }
+#take { padding: 12px; border-top: 1px solid var(--line) }
+#take button { width: 100%; padding: 10px; border-radius: 6px; background: var(--red); color: #110c0d; font-weight: 700 }
+#take button:disabled { background: var(--line); color: var(--soft); cursor: default }
+footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 16px; color: var(--soft); font-size: 13px }
+footer span { display: flex; align-items: center; gap: 6px }
+footer i { width: 14px; height: 14px; border-radius: 2px }
+</style>
+<header><div id="trail"></div><div id="disk"></div></header>
+<main><canvas></canvas><div id="over"></div></main>
+<aside>
+  <nav><button data-tab="big">Biggest</button><button data-tab="cache">Can be rebuilt</button><button data-tab="old">Untouched 2 months</button></nav>
+  <div id="sum"></div><ul></ul><div id="take"><button></button></div>
+</aside>
+<footer id="legend"></footer>
+<div id="tip"></div>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+const $ = s => document.querySelector(s), data = JSON.parse($('#data').textContent)
+const el = (tag, text, props) => Object.assign(document.createElement(tag), text == null ? {} : { textContent: text }, props)
+// Darker is newer. Ages in days.
+const AGES = [[1, 'Changed today', '#732f3a'], [7, 'This week', '#963442'], [30, 'This month', '#b6394c'], [60, 'Last 2 months', '#d64157'], [180, 'Last 6 months', '#f25f72'], [1e9, 'Older', '#ff9ca5']]
+const SYSTEM = '#3a3638'
+
+const nodes = data.nodes.map(([up, name, size, newest, flags]) => ({ up, name, size, days: (data.now - newest) / 86400, file: !!(flags & 1), cache: !!(flags & 2), system: !!(flags & 4), kids: [] }))
+nodes.forEach((n, i) => { n.up = i ? nodes[n.up] : null; if (n.up) n.up.kids.push(n) })
+for (const n of nodes) {
+  n.kids.sort((a, b) => b.size - a.size)
+  n.path = !n.up ? n.name : (n.up.path === '/' ? '' : n.up.path) + '/' + n.name
+}
+const root = nodes[0], byPath = new Map(nodes.map(n => [n.path, n]))
+const picked = new Set()
+let here = root, tab = 'cache', boxes = []
+
+const size = b => b >= 1e12 ? (b / 1e12).toFixed(1) + ' TB' : b >= 1e10 ? Math.round(b / 1e9) + ' GB' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.ceil(b / 1e3) + ' kB'
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+const age = d => d < 1 ? 'changed today' : d < 60 ? `changed ${plural(Math.floor(d), 'day')} ago` : `changed ${plural(Math.floor(d / 30), 'month')} ago`
+const step = d => AGES.find(a => d < a[0])
+const opens = n => !n.file && !n.cache && n.kids.length > 0
+// One path a line, so a path with a line break in it is written the way a shell reads it back.
+const HIDDEN = /[\x00-\x1f\x7f]/g
+const line = p => p.search(HIDDEN) < 0 ? p : "$'" + p.replace(/[\\']/g, '\\$&').replace(HIDDEN, c => '\\x' + c.charCodeAt().toString(16).padStart(2, '0')) + "'"
+const inPicked = n => { for (; n; n = n.up) if (picked.has(n)) return true; return false }
+
+// ---- the map ----
+
+/// Rows of near-square boxes: each row takes boxes for as long as that makes them squarer.
+function squares(items, x, y, w, h) {
+  const out = []
+  let left = items.reduce((s, i) => s + i.size, 0)
+  for (let i = 0; i < items.length && w > 0 && h > 0;) {
+    const side = Math.min(w, h), scale = w * h / left
+    let sum = 0, worst = Infinity, j = i
+    for (; j < items.length; j++) {
+      const s = sum + items[j].size, depth = s * scale / side
+      const bad = Math.max(depth / (items[j].size * scale / depth), items[i].size * scale / depth / depth)
+      if (bad > worst) break
+      worst = bad; sum = s
+    }
+    const depth = sum * scale / side
+    let at = 0
+    for (; i < j; i++) {
+      const long = side * items[i].size / sum
+      out.push(w <= h ? [items[i], x + at, y, long, depth] : [items[i], x, y + at, depth, long])
+      at += long
+    }
+    if (w <= h) { y += depth; h -= depth } else { x += depth; w -= depth }
+    left -= sum
+  }
+  return out
+}
+
+const canvas = $('canvas'), g = canvas.getContext('2d')
+
+function label(text, x, y, w, color, weight = 600) {
+  g.font = `${weight} 12px system-ui, sans-serif`
+  g.fillStyle = color
+  if (g.measureText(text).width > w) {
+    while (text.length > 1 && g.measureText(text + '…').width > w) text = text.slice(0, -1)
+    if (text.length < 3) return false
+    text += '…'
+  }
+  g.fillText(text, x, y)
+  return true
+}
+
+function put(n, x, y, w, h, top) {
+  if (w < 3 || h < 3) return
+  x += 1; y += 1; w -= 2; h -= 2 // the gap between boxes
+  const tint = n.system ? SYSTEM : step(n.days)[2], ink = tint === '#ff9ca5' || tint === '#f25f72' ? '#110c0d' : '#f7f2f3'
+  if (!n.rest) boxes.push([n, x, y, w, h])
+  if (top || opens(n) && w > 70 && h > 50) {
+    let strip = 0
+    if (!top) {
+      strip = 20
+      g.fillStyle = '#241b1d'; g.fillRect(x, y, w, h)
+      const wide = w - 12, s = size(n.size)
+      g.font = '600 12px system-ui, sans-serif'
+      const room = g.measureText(s).width
+      if (wide - room > 60) { label(n.name, x + 6, y + 14, wide - room - 8, '#f7f2f3'); label(s, x + w - 6 - room, y + 14, room + 1, '#b3a4a7', 400) }
+      else label(n.name, x + 6, y + 14, wide, '#f7f2f3')
+    }
+    const pad = top ? 0 : 3
+    const rest = n.size - n.kids.reduce((s, k) => s + k.size, 0)
+    const items = rest > 0 ? [...n.kids, { rest: true, kids: [], size: rest, days: n.days, system: n.system, name: '' }].sort((a, b) => b.size - a.size) : n.kids
+    for (const box of squares(items, x + pad, y + strip, w - 2 * pad, h - strip - pad)) put(...box)
+  } else {
+    g.globalAlpha = n.rest ? .55 : 1
+    g.fillStyle = tint; g.fillRect(x, y, w, h)
+    g.globalAlpha = 1
+    if (n.cache) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; if (w > 8 && h > 8) g.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5) }
+    if (!n.rest && w > 40 && h > 22 && label(n.name, x + 7, y + 17, w - 14, ink) && h > 38 && g.measureText(size(n.size)).width <= w - 14) label(size(n.size), x + 7, y + 33, w - 14, ink, 400)
+  }
+  if (picked.has(n)) {
+    g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip()
+    g.strokeStyle = '#ffffffb0'; g.lineWidth = 3; g.beginPath()
+    for (let d = -h; d < w; d += 12) { g.moveTo(x + d, y + h); g.lineTo(x + d + h, y) }
+    g.stroke(); g.restore()
+  }
+}
+
+function draw() {
+  const r = canvas.getBoundingClientRect(), k = devicePixelRatio
+  canvas.width = r.width * k; canvas.height = r.height * k
+  g.setTransform(k, 0, 0, k, 0, 0)
+  boxes = []
+  put(here, -1, -1, r.width + 2, r.height + 2, true)
+}
+
+function under(e) {
+  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top
+  return boxes.findLast(([, a, b, w, h]) => x >= a - 1 && x < a + w + 1 && y >= b - 1 && y < b + h + 1)
+}
+
+canvas.onpointermove = e => {
+  const hit = under(e), over = $('#over'), tip = $('#tip')
+  over.style.display = tip.style.display = hit && hit[0] !== here ? 'block' : 'none'
+  if (!hit || hit[0] === here) return
+  const [n, x, y, w, h] = hit
+  Object.assign(over.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' })
+  tip.replaceChildren(el('b', size(n.size)), n.path, el('span', [age(n.days), n.system && 'system', n.cache && 'can be rebuilt'].filter(Boolean).join(' · ')), el('span', opens(n) ? 'Click to open' : inPicked(n) ? 'Click to unpick' : 'Click to pick'))
+  const t = tip.getBoundingClientRect()
+  tip.style.left = Math.min(e.clientX + 16, innerWidth - t.width - 8) + 'px'
+  tip.style.top = (e.clientY + 20 + t.height > innerHeight ? e.clientY - t.height - 12 : e.clientY + 20) + 'px'
+}
+canvas.onpointerleave = () => { $('#over').style.display = $('#tip').style.display = 'none' }
+canvas.onclick = e => {
+  const n = under(e)?.[0]
+  if (!n || n === here) return
+  opens(n) ? go(n) : pick(n)
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && here.up) go(here.up) })
+addEventListener('resize', draw)
+
+// ---- the lists ----
+
+/// The highest folders and files in `n` that pass `test`, so none is inside another.
+function tops(n, test, out = []) {
+  for (const k of n.kids) test(k) ? out.push(k) : tops(k, test, out)
+  return out
+}
+
+/// Splits the biggest folder again and again, so what's really big isn't hidden behind its parents.
+function biggest() {
+  let list = [...here.kids]
+  while (list.length < 40) {
+    const n = list.filter(k => opens(k) && k.kids.reduce((s, c) => s + c.size, 0) > k.size / 2).sort((a, b) => b.size - a.size)[0]
+    if (!n) break
+    list = list.filter(k => k !== n).concat(n.kids)
+  }
+  return list
+}
+
+const LISTS = {
+  big: () => biggest(),
+  cache: () => tops(here, n => n.cache && !n.system),
+  old: () => tops(here, n => n.days >= 60 && !n.system),
+}
+
+function pick(n) {
+  if (inPicked(n)) { for (let k = n; k; k = k.up) picked.delete(k) } else {
+    for (const p of picked) for (let k = p; k; k = k.up) if (k === n) picked.delete(p)
+    picked.add(n)
+  }
+  show()
+}
+
+function show() {
+  draw()
+  const trail = []
+  for (let n = here; n; n = n.up) trail.unshift(n)
+  $('#trail').replaceChildren(...trail.flatMap((n, i) => [i ? el('i', '›') : '', el('button', n.up ? n.name : n.name === '/' ? 'Disk' : n.name, { onclick: () => go(n) })]), el('i', size(here.size) + (here.up ? '' : ' of files')))
+
+  for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-pressed', b.dataset.tab === tab)
+  const list = LISTS[tab]().sort((a, b) => b.size - a.size)
+  $('#sum').textContent = list.length ? `${size(list.reduce((s, n) => s + n.size, 0))} in ${plural(list.length, 'place')}` : 'Nothing here'
+  const from = here.path === '/' ? 1 : here.path.length + 1
+  $('ul').replaceChildren(...list.slice(0, 200).map(n => {
+    const li = el('li'), parts = n.path.slice(from).split('/'), near = parts.splice(-2).join('/'), above = parts.join('/')
+    const name = el('button', null, { title: n.path, onclick: () => go(opens(n) ? n : n.up) })
+    name.append(el('span', near), el('span', [age(n.days), n.system && 'system', above].filter(Boolean).join(' · ')))
+    li.append(el('input', null, { type: 'checkbox', checked: inPicked(n), ariaLabel: 'Pick ' + n.path, onchange: () => pick(n) }), name, el('b', size(n.size)))
+    return li
+  }))
+  const take = $('#take button'), total = [...picked].reduce((s, n) => s + n.size, 0)
+  take.disabled = !picked.size
+  take.textContent = picked.size ? `Copy ${plural(picked.size, 'path')} · ${size(total)}` : 'Pick things to copy their paths'
+}
+
+function go(n) { here = n; history.pushState(null, '', '#' + encodeURIComponent(n.path)); show() }
+addEventListener('popstate', () => { here = byPath.get(decodeURIComponent(location.hash.slice(1))) ?? root; show() })
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => { tab = b.dataset.tab; show(); $('ul').scrollTop = 0 }
+$('#take button').onclick = async e => {
+  await navigator.clipboard.writeText([...picked].map(n => line(n.path)).join('\n'))
+  e.target.textContent = 'Copied'
+}
+
+if (data.disk.length) $('#disk').append(el('b', size(data.disk[2])), ' free of ' + size(data.disk[0]))
+const key = (color, text, border) => { const s = el('span'), i = el('i'); i.style.background = color; if (border) i.style.border = '1.5px solid #fff'; s.append(i, text); return s }
+$('#legend').append(...AGES.map(a => key(a[2], a[1])), key(SYSTEM, 'System'), key('transparent', 'Can be built or downloaded again', true), el('span', 'Compressed or shared files free less than they show.'))
+here = byPath.get(decodeURIComponent(location.hash.slice(1))) ?? root
+show()
+</script>
+</html>
+"##

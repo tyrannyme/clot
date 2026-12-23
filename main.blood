@@ -1,0 +1,130 @@
+/// clot: a map of what fills your disk.
+///
+/// Scans a folder, writes one web page with the map in it, and opens it. It never changes or deletes anything else.
+namespace clot
+
+const USAGE: str = "clot: a map of what fills your disk
+
+  clot             the whole disk
+  clot ~/code      one folder
+  clot --no-open   write the page without opening it
+
+Folders only root can read are left out. Run it with sudo and --no-open to count them.
+"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        try { run()? } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("clot: can't use \"$path\": ${kind.message()}")
+                1
+            }
+        }
+    }
+}
+
+fn run() -> u8 needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process }
+    fails { std.sys.IoError } {
+    let root = "/"
+    let open = true
+    for a in std.os.args() {
+        if a == "--no-open" { open = false }
+        else if a == "--help" || a == "-h" {
+            std.sys.Stdio.write_out(USAGE)?
+            return 0
+        }
+        else if a.starts_with("-") {
+            std.sys.Stdio.eprintln("clot: there's no option $a\n\n$USAGE")
+            return 2
+        } else { root = std.sys.Fs.resolve(a)? }
+    }
+    // Fails now if it isn't a folder you can read, instead of showing an empty map.
+    std.sys.Fs.list(root)?
+    let mounts = std.sys.Fs.read("/proc/self/mounts")?
+    std.sys.Stdio.eprintln("Scanning $root")
+    let started = std.sys.Clock.now()
+    let found = clot.scan.scan(root, elsewhere(std.text.from_utf8_lossy(mounts), root))
+    let took = (std.sys.Clock.now() - started) / 1000000000
+
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let folder = std.path.join(home, ".cache/clot")
+    std.sys.Fs.make_dir_all(folder)?
+    let page = std.path.join(folder, "map.html")
+    std.sys.write_text(page, clot.page.PAGE.replace("/*DATA*/", data_of(found, space(root), std.sys.Clock.wall().ns / 1000000000)))?
+
+    let notes = if found.closed > 0 { ", folders left out because only root can read them: ${found.closed}" } else { "" }
+    std.sys.Stdio.write_out("${found.files} files in $took s$notes\n$page\n")?
+    if open {
+        let cmd = std.sys.command("xdg-open")
+        std.sys.arg(mut cmd, page)
+        let opened = try { std.sys.Process.run_status(cmd)?.status is .Code(0) } catch { std.sys.IoError { .. } => false }
+        if !opened { std.sys.Stdio.eprintln("clot: xdg-open couldn't open it. Open that file in a browser.") }
+    }
+    0
+}
+
+/// The folders under `root` where another disk, or something that isn't a disk, starts.
+pub fn elsewhere(mounts: str, root: str) -> Set<str> {
+    let disk = ""
+    let deepest: u64 = 0
+    for line in mounts.lines() {
+        let f: Vec<str> = fields(line)
+        if f.len() > 1 && holds(f[1], root) && f[1].len() >= deepest {
+            disk = f[0].clone()
+            deepest = f[1].len()
+        }
+    }
+    let out: Set<str> = Set.new()
+    for line in mounts.lines() {
+        let f: Vec<str> = fields(line)
+        if f.len() < 2 { continue }
+        // Of two mounts in one place, the last is the one you see.
+        if f[0] == disk { out.remove(f[1]) } else { out.insert(f[1].clone()) }
+    }
+    out
+}
+
+/// The words of a line in the list of mounts, where spaces and line breaks in a name are written as numbers.
+fn fields(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in line.split(" ") {
+        out.push(w.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\043", "#").replace("\\134", "\\"))
+    }
+    out
+}
+
+fn holds(folder: str, path: str) -> bool { folder == "/" || path == folder || path.starts_with("$folder/") }
+
+/// The disk's size, use and free space as `df` gives them, or nothing without it.
+fn space(root: str) -> str needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command("df")
+        for a in ["-B1", "--output=size,used,avail", root.clone()] { std.sys.arg(mut cmd, a) }
+        let last = ""
+        for line in std.sys.Process.run_status(cmd)?.stdout.lines() { last = line.clone() }
+        let numbers: Vec<u64> = []
+        for w in last.split(" ") { if w.len() > 0 { numbers.push(std.num.parse_u64(w)?) } }
+        if numbers.len() == 3 { "[${numbers[0]},${numbers[1]},${numbers[2]}]" } else { "[]" }
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.Overflow { .. } => "[]" }
+}
+
+/// Everything the page needs. What's too small to see is left to its folder's total.
+pub fn data_of(s: clot.scan.Scan, space: str, now: i64) -> str {
+    let least = std.num.max(s.nodes[0].size / 50000, 1048576u64)
+    let place: Vec<u64> = []
+    let kept: u64 = 0
+    let out = ""
+    out.push("{\"now\":$now,\"disk\":$space,\"files\":${s.files},\"closed\":${s.closed},\"nodes\":[")
+    for i in 0..s.nodes.len() {
+        place.push(kept)
+        if i > 0 && s.nodes[i].size < least { continue }
+        if kept > 0 { out.push(",") }
+        kept += 1
+        let flags = (if s.nodes[i].file { 1u64 } else { 0u64 }) + (if s.nodes[i].cache { 2u64 } else { 0u64 }) + (if s.nodes[i].system { 4u64 } else { 0u64 })
+        out.push("[${place[s.nodes[i].parent]},")
+        out.push(std.json.encode(s.nodes[i].name).replace("<", "\\u003c"))
+        out.push(",${s.nodes[i].size},${s.nodes[i].newest},$flags]")
+    }
+    out.push("]}")
+    out
+}
