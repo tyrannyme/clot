@@ -6,7 +6,8 @@ set -eu
 
 clot="$(realpath "$1")"
 dir="$(realpath "$(mktemp -d)")"
-trap 'chmod -R u+rwx "$dir"; rm -rf "$dir"' EXIT
+# Windows won't delete what a browser still has open, and that's no reason to fail.
+trap '{ chmod 700 "$dir/shut"; rm -rf "$dir"; } 2> /dev/null || true' EXIT
 # On Windows, in Git Bash, programs need Windows' way of writing the path.
 windows=
 if command -v cygpath > /dev/null; then windows=yes; dir="$(cygpath -m "$dir")"; fi
