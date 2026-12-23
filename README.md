@@ -60,7 +60,7 @@ The last line uses a folder where Windows already looks for programs. Any other 
 
 Windows' Smart App Control, if you have it on, can block unsigned programs either way. Each [release](https://github.com/tyrannyme/clot/releases) has a `checksums.txt` to check your download against.
 
-On a Mac and on Windows it is new, and has only mapped test folders and fresh disks.
+It has mapped whole disks on Linux and Windows 11 machines people use. On a Mac it has only mapped a fresh one.
 
 ## Use
 
@@ -72,7 +72,7 @@ On a Mac and on Windows it is new, and has only mapped test folders and fresh di
 
 The page is `.cache/clot/map.html` in your home folder, and each scan replaces it. It lists the names of your files, so think before you share it.
 
-It scans on all your cores. On one machine, 8.3 million files took between 5 and 27 seconds, depending on how much was already cached. Windows is slower, because it has to open each file to learn its size.
+It scans on all your cores. On one machine, 8.3 million files took between 5 and 27 seconds, depending on how much was already cached. Windows is slower, because it has to open each file to learn its size: on a PC with a slow drive, 3.2 million files took 75 seconds.
 
 ## What it counts
 

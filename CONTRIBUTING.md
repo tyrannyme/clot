@@ -32,7 +32,7 @@ blood build --release -o clot
 .github/smoke-test.sh ./clot
 ```
 
-The smoke test maps an invented folder and compares the total with what `du` adds up. In CI it also maps the whole disk.
+The smoke test maps an invented folder and compares the total with what `du` adds up. In CI it also maps the whole disk on Linux and the Mac, and opens the page on Windows.
 
 ### Windows
 

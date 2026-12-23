@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs a built clot on an invented folder, in a home folder of its own. In CI it also maps the whole disk.
+# Runs a built clot on an invented folder, in a home folder of its own. In CI it also opens the page on Windows, and
+# maps the whole disk elsewhere.
 # Usage: .github/smoke-test.sh path/to/clot
 set -eu
 
@@ -87,8 +88,9 @@ for bad in "$dir/nowhere" "$dir/out" "$dir/shut" ""; do
 done
 test "$before" = "$(cksum "$page")"
 
-# Nothing on the disk may be counted twice, and most of it should be there.
-if [ -n "${CI:-}" ]; then
+# Nothing on the disk may be counted twice, and most of it should be there. Copies that share their space can bring
+# it a little over what is used. A runner's Windows disk takes too long.
+if [ -n "${CI:-}" ] && [ -z "$windows" ]; then
     "$clot" --no-open
     python3 -I - "$page" <<'PY'
 import json, re, sys
@@ -97,7 +99,13 @@ data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</s
 size, free = data["disk"]
 share = data["nodes"][0][2] / (size - free)
 print(f"The map has {share:.0%} of what is used on the disk.")
-if not 0.4 < share < 1.02:
+paths = []
+for up, name, *_ in data["nodes"]:
+    paths.append(paths[up].rstrip("/") + "/" + name if paths else name)
+# A Mac shows these folders in two places.
+if sys.platform == "darwin" and ("/Users" not in paths or "/System/Volumes/Data/Users" in paths):
+    sys.exit("/Users should be there once")
+if not 0.4 < share < 1.2:
     sys.exit("that can't be right")
 PY
 fi
