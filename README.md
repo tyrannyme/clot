@@ -72,7 +72,7 @@ It has mapped whole disks on Linux and Windows 11 machines people use. On a Mac 
 
 The page is `.cache/clot/map.html` in your home folder, and each scan replaces it. It lists the names of your files, so think before you share it.
 
-It scans on all your cores. On one machine, 8.3 million files took between 5 and 27 seconds, depending on how much was already cached. Windows is slower, because it has to open each file to learn its size: on a PC with a slow drive, 3.2 million files took 75 seconds.
+It scans on all your cores. On a 4-core machine, 1.8 million files took 3 seconds the first time and 1 second after that. `du` took 25 seconds and 3. Windows is slower, because it has to open each file to learn its size: on a PC with a slow drive, 3.2 million files took 75 seconds.
 
 ## What it counts
 
