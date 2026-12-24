@@ -20,19 +20,22 @@ pub struct Scan { nodes: Vec<Node>, files: u64, closed: u64 }
 /// Files from this size are shown by themselves; smaller ones count towards their folder.
 const BIG: u64 = 16777216
 
+/// What a list of names calls a folder.
+const FOLDER: u8 = 4
+
 /// What one folder holds itself, without the folders inside it.
 struct Listing {
-    folders: Vec<Name>
-    big: Vec<File>
+    folders: Vec<Name> = []
+    big: Vec<File> = []
     /// Files with more than one name, which take their space only once.
-    shared: Vec<File>
+    shared: Vec<File> = []
     id: Id
-    size: u64
-    newest: i64
-    files: u64
-    cache: bool
-    system: bool
-    closed: bool
+    size: u64 = 0
+    newest: i64 = 0
+    files: u64 = 0
+    cache: bool = false
+    system: bool = false
+    closed: bool = false
 }
 
 /// What tells one file or folder from every other: its disk, and its number there.
@@ -54,19 +57,19 @@ pub fn scan(root: str, skip: Set<str>) -> Scan needs { std.os.Libc, std.tasks.Ta
     let paths: Vec<std.path.OsPath> = [std.path.OsPath.from_str(root)]
     let ids: Vec<u64> = [0]
     while paths.len() > 0 {
-        let found = std.tasks.par_map_dynamic(paths, 16) { p => look(p) }
+        let found = look_all(paths)
         let next_paths: Vec<std.path.OsPath> = []
         let next_ids: Vec<u64> = []
-        for i in 0..found.len() {
-            if found[i].closed { closed += 1 }
+        for (i, l) in found {
+            if l.closed { closed += 1 }
             // The same folder can be mounted in two places.
-            if !seen.insert(found[i].id) { continue }
+            if !seen.insert(l.id) { continue }
             let id = ids[i]
-            let size = found[i].size
-            let newest = found[i].newest
-            files += found[i].files
-            for f in found[i].big { nodes.push(node_of(f, id)) }
-            for f in found[i].shared {
+            let size = l.size
+            let newest = l.newest
+            files += l.files
+            for f in l.big { nodes.push(node_of(f, id)) }
+            for f in l.shared {
                 if !seen.insert(f.id) { continue }
                 if f.size >= BIG { nodes.push(node_of(f, id)) } else {
                     size += f.size
@@ -75,9 +78,9 @@ pub fn scan(root: str, skip: Set<str>) -> Scan needs { std.os.Libc, std.tasks.Ta
             }
             nodes[id].size = size
             nodes[id].newest = newest
-            nodes[id].system = found[i].system
-            nodes[id].cache = found[i].cache || is_cache(nodes[id].name)
-            for name in found[i].folders {
+            nodes[id].system = l.system
+            nodes[id].cache = l.cache || is_cache(nodes[id].name)
+            for name in l.folders {
                 let path = paths[i].join(name.raw)
                 if skip.contains(path.to_str_lossy()) { continue }
                 next_ids.push(nodes.len())
@@ -112,54 +115,93 @@ pub fn is_cache(name: str) -> bool {
     name == "node_modules" || name == ".cache" || name == "__pycache__"
 }
 
-fn look(path: std.path.OsPath) -> Listing needs { std.os.Libc } {
+/// Looks into every folder, and answers with their places in the list, in order. Several readers each take the next
+/// folder that's left.
+fn look_all(paths: Vec<std.path.OsPath>) -> Vec<(u64, Listing)> needs { std.os.Libc, std.tasks.Tasks } {
+    let cores = std.tasks.Tasks.width()
+    let readers = std.num.min(clot.system.readers(cores), paths.len())
+    let next = std.sync.Atomic.new(0u64)
+    let start = std.sync.WaitFlag.new()
+    let found: Vec<(u64, Listing)> = []
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<Vec<(u64, Listing)>, std.tasks.NoError>>()
+        for _ in 0..readers {
+            tasks.push_linear(fork {
+                // Blood runs as many tasks as there are cores, and one more for each that waits. A millisecond's wait gets
+                // them all going.
+                if readers > cores { let _ = start.wait_timeout(1000000) }
+                let mine: Vec<(u64, Listing)> = []
+                loop {
+                    let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
+                    if i >= paths.len() { break mine }
+                    mine.push((i, look(paths[i])))
+                }
+            })
+        }
+        Vec.drain_with(move tasks) { move t => std.Vec.append_move(mut found, move std.tasks.Task.join_ok(move t)) }
+    }
+    std.sync.WaitFlag.close(move start)
+    found.sort_by(|a: (u64, Listing), b: (u64, Listing)| -> std.Ordering { a.0.cmp(b.0) })
+    found
+}
+
+fn look(path: std.path.OsPath) -> Listing needs { std.os.Libc, std.tasks.Tasks } {
     let st = std.sys.zero_stat()
     let known = std.os.lstat_bytes_code(path.view_of(), mut st) == 0
-    let l = Listing { folders: [], big: [], shared: [], id: id_of(st), size: 0, newest: 0, files: 0, cache: false, system: false, closed: false }
+    let l = Listing { id: id_of(st) }
     if known {
         l.system = is_system(st)
         l.newest = std.sys.stat_ctime(st).sec
         l.size = taken(st) // the list of names takes space too on some disks
     }
-    let listing = try { list(path)? } catch {
-        std.os.Errno { .. } => {
-            l.closed = true
-            return l
-        }
-    }
-    let names: Vec<Name> = []
-    for e in listing.entries {
-        let name = Name { raw: std.bytes.of_str(e.name), text: e.name.clone() }
-        if e.kind == std.sys.FileKind.Dir { l.folders.push(name) } else { names.push(name) }
-    }
-    for raw in listing.invalid { names.push(Name { raw: raw.clone(), text: std.text.from_utf8_lossy(raw) }) }
-    for name in names {
-        if std.os.lstat_bytes_code(path.join(name.raw).view_of(), mut st) != 0 { continue }
-        if std.sys.stat_meta(st).kind == std.sys.FileKind.Dir {
-            l.folders.push(name.clone())
-            continue
-        }
-        l.files += 1
-        if name.text == "CACHEDIR.TAG" || name.text == ".rustc_info.json" { l.cache = true }
-        let size = taken(st)
-        let newest = std.sys.stat_ctime(st).sec
-        if std.sys.stat_nlink(st) > 1 || size >= BIG {
-            let f = File { name: name.text.clone(), id: id_of(st), size, newest, system: is_system(st) }
-            if std.sys.stat_nlink(st) > 1 { l.shared.push(f) } else { l.big.push(f) }
-        } else {
-            l.size += size
-            l.newest = std.num.max(l.newest, newest)
-        }
-    }
+    try { list(path, mut l)? } catch { std.os.Errno { .. } => { l.closed = true } }
     l
 }
 
-/// Lists a folder. The standard library only lists paths that are valid text, so others go through an open folder.
-fn list(path: std.path.OsPath) -> std.os.DirListing needs { std.os.Libc } fails { std.os.Errno } {
-    if path.is_valid_utf8() { return std.os.list_dir_lossless(path.to_str_lossy())? }
+/// Adds what's in a folder to its listing.
+fn list(path: std.path.OsPath, mut l: Listing) needs { std.os.Libc, std.tasks.Tasks } fails { std.os.Errno } {
     let folder = std.os.DirFd.open_dir_bytes(path.view_of())?
     defer std.os.DirFd.close_quiet(move folder)
-    std.os.list_dir_lossless("/proc/self/fd/${folder.raw_fd()}")?
+    let names = std.bytes.Bytes.new()
+    let at = std.os.DirCursor.new()
+    while at.read_chunk(folder, mut names, 32768)? {
+        let entries: Vec<std.os.RawDirent> = []
+        while at.next_in_chunk(names)? is .Some(e) { entries.push(e) }
+        // Only a folder with very many files is worth sharing between cores.
+        let stats = std.tasks.par_map_dynamic(entries, 256) { e =>
+            if e.dtype == FOLDER { Option.None } else { clot.system.stat(folder, path, names, e) }
+        }
+        for i in 0..entries.len() {
+            let e = entries[i]
+            if e.dtype == FOLDER {
+                l.folders.push(name_of(names, e))
+                continue
+            }
+            let st = stats[i] ?? { continue }
+            // Some disks only say so when asked.
+            if std.sys.stat_meta(st).kind == std.sys.FileKind.Dir {
+                l.folders.push(name_of(names, e))
+                continue
+            }
+            l.files += 1
+            let raw = names.view_range(e.name_off, e.name_off + e.name_len)
+            if raw == b"CACHEDIR.TAG" || raw == b".rustc_info.json" { l.cache = true }
+            let size = taken(st)
+            let newest = std.sys.stat_ctime(st).sec
+            if std.sys.stat_nlink(st) > 1 || size >= BIG {
+                let f = File { name: name_of(names, e).text, id: id_of(st), size, newest, system: is_system(st) }
+                if std.sys.stat_nlink(st) > 1 { l.shared.push(f) } else { l.big.push(f) }
+            } else {
+                l.size += size
+                l.newest = std.num.max(l.newest, newest)
+            }
+        }
+    }
+}
+
+fn name_of(names: std.bytes.Bytes, e: std.os.RawDirent) -> Name {
+    let raw = names.view_range(e.name_off, e.name_off + e.name_len)
+    Name { raw: raw.to_vec(), text: std.text.from_utf8_lossy(raw) }
 }
 
 fn id_of(st: std.sys.CStat) -> Id {

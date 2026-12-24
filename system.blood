@@ -86,3 +86,21 @@ pub fn from_df(printed: str) -> Vec<u64> fails { std.Malformed, std.Overflow } {
     }
     []
 }
+
+/// How many folders to read at once. A disk answers many small reads together much faster than one by one, so on Linux
+/// that's more than there are cores. Not tried on the others.
+pub fn readers(cores: u64) -> u64 { if std.os.target() is .Linux { std.num.max(cores, 32u64) } else { cores } }
+
+/// What the system knows about a file in an open folder. Asking by its full path is slower, but on Windows it's the only
+/// way that also works for a file in use.
+pub fn stat(folder: std.os.DirFd, path: std.path.OsPath, names: std.bytes.Bytes, e: std.os.RawDirent) -> Option<std.sys.CStat> needs { std.os.Libc } {
+    let st = std.sys.zero_stat()
+    if std.os.target() is .Windows {
+        let file = path.join(names.view_range(e.name_off, e.name_off + e.name_len))
+        return if std.os.lstat_bytes_code(file.view_of(), mut st) == 0 { .Some(st) } else { .None }
+    }
+    try {
+        folder.fstatat_in(names, e.name_off, e.name_len, mut st, std.os.AT_SYMLINK_NOFOLLOW)?
+        .Some(st)
+    } catch { std.os.Errno { .. } => .None }
+}

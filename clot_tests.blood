@@ -48,6 +48,21 @@ test "names with quotes, line breaks, tags or broken text are all counted" {
     }
 }
 
+test "many folders, and very many files in one, are all counted, the same way each time" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot")?
+        defer std.test.TempDir.close(move t)?
+        for i in 0..100 {
+            std.sys.Fs.make_dir_all("${t.path()}/$i/in")?
+            std.sys.Fs.close(std.sys.Fs.open("${t.path()}/$i/in/file", .Truncate)?)?
+        }
+        for i in 0..2000 { std.sys.Fs.close(std.sys.Fs.open("${t.path()}/7/$i", .Truncate)?)? }
+        let s = clot.scan.scan(t.path(), Set.new())
+        assert s.files == 2100 && s.closed == 0 && s.nodes.len() == 201
+        assert clot.data_of(clot.scan.scan(t.path(), Set.new()), [], 9) == clot.data_of(s, [], 9)
+    }
+}
+
 test "a folder that can't be read is counted as left out" {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         let s = clot.scan.scan("/nowhere/at/all", Set.new())
