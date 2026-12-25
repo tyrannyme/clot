@@ -1,5 +1,5 @@
 #!/bin/sh
-# Finishes clot.exe on Windows. Blood has no Windows version to download yet, so first, on Linux, it writes the
+# Finishes clot.exe on Windows. Blood's Windows version is still experimental, so first, on Linux, it writes the
 # program as LLVM code for Windows:
 #   blood build --release --emit ir --target x86_64-pc-windows-msvc -o ir
 # This then needs Clang and Microsoft's C++ build tools, in Git Bash.

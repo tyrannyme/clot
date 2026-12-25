@@ -87,7 +87,7 @@ Deleting something can free less than the map shows, if it is compressed or shar
 
 ## Build it yourself
 
-It is written in [Blood](https://blood-lang.org), a language in early pre-alpha. You need Blood 0.0.20 and Clang 16 or newer.
+It is written in [Blood](https://blood-lang.org), a language in early pre-alpha. You need Blood 0.0.23 and Clang 16 or newer.
 
 ```sh
 git clone https://github.com/tyrannyme/clot.git
@@ -96,7 +96,7 @@ blood test
 blood build --release -o clot
 ```
 
-That works on Linux and Macs. Blood 0.0.20 has no Windows version to download, so `clot.exe` starts on Linux and is finished on Windows: see [CONTRIBUTING.md](CONTRIBUTING.md#windows).
+That works on Linux and Macs. Blood's Windows version is still experimental, so `clot.exe` starts on Linux and is finished on Windows: see [CONTRIBUTING.md](CONTRIBUTING.md#windows).
 
 ## Contributing and security
 

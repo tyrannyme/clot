@@ -12,7 +12,7 @@ Deleting files, using the network, and running in the background are out of scop
 
 ## Setup
 
-You need Linux on x86-64 or a Mac with Apple silicon, Clang 16 or newer, Python 3 for the smoke test, and Blood 0.0.20. `.github/install-blood.sh` installs that version of Blood with its own installer. `blood guide` explains the language.
+You need Linux on x86-64 or a Mac with Apple silicon, Clang 16 or newer, Python 3 for the smoke test, and Blood 0.0.23. `.github/install-blood.sh` installs that version of Blood with its own installer. `blood guide` explains the language.
 
 - `scan.blood`: adds up what every folder takes.
 - `main.blood`: the command, and the data the page needs.
@@ -36,7 +36,7 @@ The smoke test maps an invented folder and compares the total with what `du` add
 
 ### Windows
 
-Blood 0.0.20 has no Windows version to download, so CI builds `clot.exe` in two steps. On Linux, Blood writes the program as LLVM code for Windows:
+Blood's Windows version is still experimental, so CI builds `clot.exe` in two steps. On Linux, Blood writes the program as LLVM code for Windows:
 
 ```sh
 BLOOD_CPU=generic blood build --release --emit ir --target x86_64-pc-windows-msvc -o ir
