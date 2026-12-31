@@ -12,7 +12,7 @@ Deleting files, using the network, and running in the background are out of scop
 
 ## Setup
 
-You need Linux on x86-64 or a Mac with Apple silicon, Clang 16 or newer, Python 3 for the smoke test, and Blood 0.0.25. `.github/install-blood.sh` installs that version of Blood with its own installer. `blood guide` explains the language.
+You need Linux on x86-64 or a Mac with Apple silicon, Clang 16 or newer, Python 3 for the smoke test, and Blood 0.0.28. `.github/install-blood.sh` installs that version of Blood with its own installer. `blood guide` explains the language.
 
 - `scan.blood`: adds up what every folder takes.
 - `main.blood`: the command, and the data the page needs.
